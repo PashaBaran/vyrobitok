@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Виробіток</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#15181d;--mut:#5d6673;--acc:#1f5fd1;--bad:#b3261e;--line:#d9dde3}
+@media(prefers-color-scheme:dark){:root{--bg:#101215;--card:#1a1d22;--fg:#eceef1;--mut:#9aa3af;--acc:#4c85e6;--bad:#ff8a80;--line:#30353d}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;padding:16px;font:17px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+h1{font-size:22px;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;color:var(--mut);font-size:14px;margin:10px 0 4px}
+input,select,button{width:100%;font:inherit;padding:13px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;margin-top:12px}
+button.alt{background:transparent;color:var(--acc)}
+button:disabled{opacity:.5}
+.row{display:flex;justify-content:space-between;gap:8px}
+.big{font-size:26px;font-weight:700;white-space:nowrap}
+.mut{color:var(--mut);font-size:14px}
+.bad{color:var(--bad)}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>Виробіток</h1>
+<p id="msg" class="bad" role="status"></p>
+
+<div id="login" class="card">
+  <label for="code">Ваш особистий код</label>
+  <input id="code" inputmode="numeric" maxlength="6" autocomplete="off">
+  <button id="enter">Увійти</button>
+  <p class="mut">Геолокація перевіряється лише коли ви натискаєте «Прийшов» або «Пішов».
+  Записується тільки «у зоні» чи «ні», координати не зберігаються.</p>
+</div>
+
+<div id="app" hidden>
+  <div class="card">
+    <b id="who"></b>
+    <button id="in">Прийшов</button>
+    <div id="work">
+      <label for="section">Дільниця</label><select id="section"></select>
+      <label for="product">Виріб</label><select id="product"></select>
+      <label for="operation">Операція</label><select id="operation"></select>
+      <label for="qty">Скільки зроблено з минулого запису</label>
+      <input id="qty" type="number" inputmode="numeric" min="1">
+      <button id="add">Записати</button>
+      <button id="out" class="alt">Пішов</button>
+    </div>
+  </div>
+  <div id="list"></div>
+  <button id="zone" class="alt" hidden>Задати тут точку цеху</button>
+  <button id="refresh" class="alt">Оновити</button>
+  <button id="logout" class="alt">Вийти з коду</button>
+</div>
+
+<script>
+// Вставте сюди адресу вебзастосунку Apps Script (закінчується на /exec)
+const API = 'https://script.google.com/macros/s/AKfycbyTcin9inoOjc7CRsJp2ecUBVpYUHqX_pkYwbZ68LDutR5RjybiGw6bZt48VKWgDF8ERQ/exec';
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k){ try { return localStorage.getItem(k) || ''; } catch(e) { return ''; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch(e) {} }
+};
+let code = store.get('code'), busy = false, pendingId = '';
+
+function gps(){
+  return new Promise(res => {
+    if (!navigator.geolocation) return res({});
+    navigator.geolocation.getCurrentPosition(
+      p => res({lat:p.coords.latitude, lon:p.coords.longitude, acc:p.coords.accuracy}),
+      () => res({}),
+      {enableHighAccuracy:true, timeout:10000, maximumAge:0});
+  });
+}
+
+async function call(action, extra){
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  $('msg').textContent = 'Зачекайте…';
+  try {
+    const where = ['in','out','setZone'].includes(action) ? await gps() : {};
+    // text/plain, щоб браузер не робив попередній запит, який Apps Script не приймає
+    const r = await fetch(API, {method:'POST', headers:{'Content-Type':'text/plain'},
+      body: JSON.stringify({code, action, ...where, ...extra})});
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error);
+    store.set('code', code);
+    render(d);
+    $('msg').textContent = '';
+    return true;
+  } catch(e) {
+    $('msg').textContent = e instanceof TypeError || e instanceof SyntaxError
+      ? 'Немає звʼязку з сервером. Спробуйте ще раз' : e.message;
+  } finally {
+    busy = false;
+    document.querySelectorAll('button').forEach(b => b.disabled = false);
+  }
+}
+
+function fill(id, items){
+  const s = $(id), keep = s.value || store.get(id);
+  s.replaceChildren(...items.map(t => new Option(t, t)));
+  if (items.includes(keep)) s.value = keep;
+}
+
+function el(tag, text, cls){
+  const e = document.createElement(tag);
+  e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function render(d){
+  $('login').hidden = true; $('app').hidden = false;
+  $('who').textContent = d.name;
+  $('in').hidden = d.onShift; $('work').hidden = !d.onShift;
+  $('zone').hidden = !d.boss;
+  fill('section', d.lists.sections); fill('product', d.lists.products); fill('operation', d.lists.operations);
+  const list = [];
+  if (d.boss) {
+    const on = d.people.filter(p => !p.outAt).length;
+    list.push(el('p', `На зміні: ${on}. Відмітилися сьогодні: ${d.people.length}`));
+    if (!d.hasZone) list.push(el('p', 'Точку цеху ще не задано', 'bad'));
+  }
+  d.people.forEach(p => {
+    const c = el('div','','card'), top = el('div','','row');
+    top.append(el('b', p.name), el('span', p.rate === null ? '—' : p.rate + ' /год', 'big'));
+    c.append(top, el('div', `Всього: ${p.total} · ${p.inAt}–${p.outAt || 'зараз'} ${p.section}`, 'mut'));
+    p.by.forEach(t => c.append(el('div', t, 'mut')));
+    if (p.zone !== 'так') c.append(el('div', 'Прихід у зоні: ' + p.zone, 'bad'));
+    if (p.zoneOut && p.zoneOut !== 'так') c.append(el('div', 'Вихід у зоні: ' + p.zoneOut, 'bad'));
+    list.push(c);
+  });
+  $('list').replaceChildren(...list);
+}
+
+$('enter').onclick = () => { code = $('code').value.trim(); call('state'); };
+$('in').onclick = () => call('in');
+$('out').onclick = () => { if (confirm('Завершити зміну?')) call('out'); };
+$('refresh').onclick = () => call('state');
+$('zone').onclick = () => { if (confirm('Ви зараз у цеху? Ця точка стане центром зони.')) call('setZone'); };
+$('logout').onclick = () => { store.set('code',''); location.reload(); };
+$('add').onclick = async () => {
+  const extra = {};
+  ['section','product','operation'].forEach(k => { extra[k] = $(k).value; store.set(k, extra[k]); });
+  extra.qty = Number($('qty').value);
+  // той самий id при повторі після збою, щоб не записати двічі
+  pendingId = pendingId || Date.now().toString(36) + Math.random().toString(36).slice(2);
+  extra.id = pendingId;
+  if (await call('add', extra)) { pendingId = ''; $('qty').value = ''; }
+};
+if (code) call('state');
+</script>
+</body>
+</html>
