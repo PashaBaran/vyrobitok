@@ -44,6 +44,8 @@ button:disabled{opacity:.5}
       <label for="section">Дільниця</label><select id="section"></select>
       <label for="product">Виріб</label><select id="product"></select>
       <label for="operation">Операція</label><select id="operation"></select>
+      <label for="time">О котрій годині (порожньо — зараз)</label>
+      <input id="time" type="time">
       <label for="qty">Скільки зроблено з минулого запису</label>
       <input id="qty" type="number" inputmode="numeric" min="1">
       <button id="add">Записати</button>
@@ -132,6 +134,11 @@ function render(d){
     top.append(el('b', p.name), el('span', p.rate === null ? '—' : p.rate + ' /год', 'big'));
     c.append(top, el('div', `Всього: ${p.total} · ${p.inAt}–${p.outAt || 'зараз'} ${p.section}`, 'mut'));
     p.by.forEach(t => c.append(el('div', t, 'mut')));
+    if (p.log && p.log.length) {
+      const det = el('details','','mut');
+      det.append(el('summary', 'По годинах'), ...p.log.map(t => el('div', t)));
+      c.append(det);
+    }
     if (p.zone !== 'так') c.append(el('div', 'Прихід у зоні: ' + p.zone, 'bad'));
     if (p.zoneOut && p.zoneOut !== 'так') c.append(el('div', 'Вихід у зоні: ' + p.zoneOut, 'bad'));
     list.push(c);
@@ -149,10 +156,11 @@ $('add').onclick = async () => {
   const extra = {};
   ['section','product','operation'].forEach(k => { extra[k] = $(k).value; store.set(k, extra[k]); });
   extra.qty = Number($('qty').value);
+  extra.time = $('time').value;
   // той самий id при повторі після збою, щоб не записати двічі
   pendingId = pendingId || Date.now().toString(36) + Math.random().toString(36).slice(2);
   extra.id = pendingId;
-  if (await call('add', extra)) { pendingId = ''; $('qty').value = ''; }
+  if (await call('add', extra)) { pendingId = ''; $('qty').value = ''; $('time').value = ''; }
 };
 if (code) call('state');
 </script>
